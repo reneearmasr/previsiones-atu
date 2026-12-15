@@ -821,7 +821,9 @@ function renderList(){
       return `<tr class="click" data-num="${esc(p._id)}"><td><span class="mono">${esc(p.numPrev)}</span>
         <div class="sub">${fmtFecha(p.fecha)} · v${p.version||1}${consulta(p) ? ' · <span class="tag t-gray">Consulta</span>' : ''}</div></td>
       <td>${esc(p.uo)}</td>
-      <td><span class="mono">${p.secfun} · ${esc(p.clasificador)}</span>${multi ? `<div><span class="tag ${repL.has(p._id)?'t-red':'t-info'} wrap" title="Total del contrato (Σ ${c.length} cadenas activas): S/ ${S(totalContrato(p.numPrev),2)}">Cadena ${c.indexOf(p)+1}/${c.length} · Contrato S/ ${M(totalContrato(p.numPrev))}${repL.has(p._id)?' · repetido':''}</span></div>` : ''}</td>
+      <td><span class="mono">${p.secfun} · ${esc(p.clasificador)}</span>${multi ? `<div><span class="tag ${repL.has(p._id)?'t-red':'t-info'} wrap" title="Total del contrato (Σ ${c.length} cadenas activas): S/ ${S(totalContrato(p.numPrev),2)}">Cadena ${c.indexOf(p)+1}/${c.length} · Contrato S/ ${M(totalContrato(p.numPrev))}${repL.has(p._id)?' · repetido':''}</span></div>`
+        : n(p.montoContrato) > 0 ? `<div><span class="tag t-info wrap" title="Monto total del contrato: S/ ${S(p.montoContrato,2)}">Contrato S/ ${M(p.montoContrato)}</span></div>`
+        : p.estado === 'Activo' ? '<div><span class="tag t-warn wrap" title="Falta registrar el monto total del contrato">Sin monto de contrato</span></div>' : ''}</td>
       <td><div class="clamp" title="${esc(p.descripcion||'')}">${esc(p.descripcion||'')}</div></td>
       <td>${esc(elaboradoPor(p))}<div class="sub">Resp.: ${esc(p.sectorista||'—')}</div></td>
       ${D.anios.slice(0,3).map(a => `<td class="r num">${n(p['m'+a])?S(p['m'+a]):'—'}</td>`).join('')}<td class="r num">${resto?S(resto):'—'}</td>
