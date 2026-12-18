@@ -447,6 +447,11 @@ html.t26 .loading::before{content:"";width:34px;height:34px;border-radius:50%;bo
         <div class="card"><h3>Por sectorista</h3><div id="porSect"></div></div>
       </div>
     </div>
+    <div class="card" id="cardCargo" style="display:none"><h3>Con cargo a · control del canje de previsiones <span class="sp"></span>
+      <span id="cargoRes" style="font-size:12px;font-weight:400;color:var(--muted)"></span><button class="btn" type="button" id="cargoXls" style="padding:4px 10px;font-size:12px">⬇ Excel</button></h3>
+      <div class="filters" style="padding:10px 16px"><span class="seg" id="cargoSeg"><button type="button" data-ce="pend" class="on">Por canjear</button><button type="button" data-ce="todos">Todos</button></span>
+        <span class="hint" style="font-size:12px;color:var(--muted)">Préstamo de APM: la previsión se emitió en su cadena; la cadena «con cargo a» la respalda hasta el canje. No cambia la previsión, el Anexo N° 03 ni el Formato 05.</span></div>
+      <div class="scroll" id="cargoTbl" style="max-height:420px"></div></div>
     <div class="card" id="cardHist"><h3>Histórico multianual · previsiones activas por año fiscal de emisión <span class="sp"></span>
       <span style="font-size:12px;font-weight:400;color:var(--muted)">Montos por año de ejecución previsto (S/)</span></h3><div class="scroll" id="histTbl"></div></div>
   </section>
@@ -458,7 +463,7 @@ html.t26 .loading::before{content:"";width:34px;height:34px;border-radius:50%;bo
         <input id="fTxt" placeholder="Buscar descripción, N° previsión, CCP, expediente…" style="flex:1;min-width:240px">
         <select id="fUo"></select>
         <select id="fEstado"><option value="">Todos los estados</option><option>Activo</option><option>Inactivo</option></select>
-        <select id="fOa"><option value="">Abastecimiento: todos</option><option value="pend">Pendiente UA</option><option value="ok">Completo UA</option><option value="mef">Incompletas para reporte MEF</option><option value="ccp">CCP con diferencias en HOGI</option><option value="cargo">Con cargo a otra SEC FUN</option></select>
+        <select id="fOa"><option value="">Abastecimiento: todos</option><option value="pend">Pendiente UA</option><option value="ok">Completo UA</option><option value="mef">Incompletas para reporte MEF</option><option value="ccp">CCP con diferencias en HOGI</option><option value="cargo">Con cargo a otra SEC FUN</option><option value="prest">«Con cargo a» por canjear</option></select>
         <button class="btn" id="btnRenov" type="button" style="display:none"></button>
         <button class="btn" id="btnBD" type="button" title="Toda la base de previsiones con todas sus columnas">⬇ Base de datos (Excel)</button>
         <button class="btn pri" id="btnNuevo">+ Nueva previsión</button>
@@ -543,7 +548,7 @@ html.t26 .loading::before{content:"";width:34px;height:34px;border-radius:50%;bo
 <!-- ===== Versión Supabase (fase 2: solo consulta) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <style>
-#supaBar{position:sticky;top:0;z-index:40;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 16px;background:#f3f5f8;border-bottom:1px solid #e3e7ee;color:#475467;font-size:12.5px}
+#supaBar{position:sticky;top:0;z-index:19;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 16px;background:#f3f5f8;border-bottom:1px solid #e3e7ee;color:#475467;font-size:12.5px}
 #supaBar b{font-weight:600}#supaBar .sp{flex:1}#supaBar button{font:inherit;border:1px solid #d0d5dd;background:#fff;color:#344054;border-radius:6px;padding:3px 10px;cursor:pointer}
 .supaLogin{max-width:440px;margin:0 auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
 .supaLogin h2{margin:0;font-size:19px}.supaLogin p{margin:0;color:var(--muted,#6b7280);font-weight:400;font-size:14px}
@@ -651,6 +656,26 @@ const S = (x, d=0) => n(x).toLocaleString('es-PE', {minimumFractionDigits:d, max
 const M = x => { const v=n(x), a=Math.abs(v); return (v<0?'-':'') + (a>=1e6 ? S(a/1e6,2)+' M' : a>=1e3 ? S(a/1e3,1)+' mil' : S(a,0)); };
 const pct = (a,b) => b>0 ? a/b : (a>0 ? Infinity : 0);
 const keyOf = p => n(p.secfun)+'-'+n(p.codRubro)+'-'+p.clasificador;
+/* ===== v5.0 · «Con cargo a» (préstamo de APM por canjear en el próximo ejercicio) =====
+   Control interno: la previsión se emite en su cadena; el cargo indica qué cadena con APM la respalda hasta el canje.
+   Mientras está POR CANJEAR suma al uso de la cadena que presta y descuenta del uso de la cadena de la previsión. */
+const CARGO_PEND = 'POR CANJEAR';
+const EST_CARGO = {'POR CANJEAR':'t-warn', CANJEADO:'t-act', ANULADO:'t-ina'};
+const cargosTodos = () => D.cargos || [];
+const cargosVig = () => cargosTodos().filter(c => c.estado === CARGO_PEND && n(c.af) === n(D.af));
+const cargosDePrev = id => cargosTodos().filter(c => id && String(c.prevId) === String(id));
+const cargoPropio = (id, a) => cargosVig().filter(c => id && String(c.prevId) === String(id) && n(c.anio) === n(a)).reduce((s,c) => s + n(c.monto), 0);
+function cargoMov(key, a, exclPrev){      // + lo que esta cadena presta · − lo que cubre para previsiones de esta cadena (salvo exclPrev)
+  return cargosVig().filter(c => n(c.anio) === n(a) && (c.keyCargo === key || (c.keyOrigen === key && String(c.prevId) !== String(exclPrev || ''))))
+    .reduce((s,c) => s + (c.keyCargo === key ? n(c.monto) : -n(c.monto)), 0);
+}
+const fechaCanje = () => D.canjeFecha || (n(D.af) + 1) + '-01-15';
+const diasCanje = () => Math.ceil((new Date(fechaCanje() + 'T23:59:59') - new Date(D.hoy + 'T00:00:00')) / 864e5);
+const cadDe = key => { for (const sf of D.catalogo){ const c = sf.clasifs.find(x => x.key === key); if (c) return {sf, c}; } return null; };
+function saldoCadena(key, a){              // saldo APM de una cadena considerando previsiones activas y cargos por canjear
+  const i = cadDe(key); if (!i) return 0;
+  return n(i.c['apm'+a]) - D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === key).reduce((s,p) => s + n(p['m'+a]), 0) - cargoMov(key, a);
+}
 // Pendiente de Abastecimiento: faltan datos obligatorios de R–Y
 // v3.3: «Documento que suscribe» (col. S) y «Documento de modificación» (col. T) son opcionales en las previsiones 001–138 del AF 2026
 const docsOblig = p => !p || !p.numPrev || (Number(String(p.numPrev).split('-').pop()) || 0) >= (D.docsObligDesde || 139);
@@ -731,17 +756,32 @@ function renderDash(){
   catDash.forEach(sf => sf.clasifs.forEach(c => U(sf.uo).apm += n(c['apm'+anioSel])));
   act.forEach(p => { const u = U(p.uo); u.prev += n(p[m]); u.n++; if (!(n(p[m])>0)) u.sin = (u.sin||0) + 1; });
   const rows = Object.values(uo).filter(u => u.prev>0 || u.apm>0 || u.n>0).sort((a,b) => b.prev - a.prev || b.apm - a.apm);
-  const tApm = rows.reduce((s,u)=>s+u.apm,0), tPrev = rows.reduce((s,u)=>s+u.prev,0), tN = rows.reduce((s,u)=>s+u.n,0);
+  // v5.0: «con cargo a» por canjear (año del canje): la UO que presta suma uso; la de la previsión lo descuenta
+  if (D.aniosApm[0] === anioSel) cargosVig().forEach(c => {
+    const iC = idx[c.keyCargo], pO = D.previsiones.find(p => String(p._id) === String(c.prevId));
+    if (iC && (!mine || iC.sf._edit)) U(iC.sf.uo).cargo = (U(iC.sf.uo).cargo || 0) + n(c.monto);
+    if (pO && act.includes(pO)) U(pO.uo).cargo = (U(pO.uo).cargo || 0) - n(c.monto);
+  });
+  rows.forEach(u => u.cargo = u.cargo || 0);
+  Object.values(uo).forEach(u => { u.cargo = u.cargo || 0; if (u.cargo && !rows.includes(u)) rows.push(u); });
+  const tApm = rows.reduce((s,u)=>s+u.apm,0), tPrev = rows.reduce((s,u)=>s+u.prev,0), tN = rows.reduce((s,u)=>s+u.n,0), tCg = rows.reduce((s,u)=>s+u.cargo,0);
 
   // Alertas por cadena
   const porKey = {};
   act.forEach(p => { const k=keyOf(p); (porKey[k]=porKey[k]||{k, sum:{}, list:[]}).list.push(p);
     D.aniosApm.forEach(a => porKey[k].sum[a] = (porKey[k].sum[a]||0) + n(p['m'+a])); });
+  // v5.0: cargos por canjear → la cadena que presta suma; la de la previsión descuenta
+  const cgVis = cargosVig().filter(c => { const iC = idx[c.keyCargo], pO = D.previsiones.find(p => String(p._id) === String(c.prevId));
+    return !mine || (iC && iC.sf._edit) || (pO && pO._edit); });
+  cgVis.forEach(c => { const iC = idx[c.keyCargo];
+    if (iC && (!mine || iC.sf._edit)){ const g = porKey[c.keyCargo] = porKey[c.keyCargo] || {k:c.keyCargo, sum:{}, list:[]}; g.sum[c.anio] = (g.sum[c.anio]||0) + n(c.monto); }
+    if (porKey[c.keyOrigen]) porKey[c.keyOrigen].sum[c.anio] = (porKey[c.keyOrigen].sum[c.anio]||0) - n(c.monto); });
   const alertas = [];
   Object.values(porKey).forEach(g => {
-    const i = idx[g.k], p0 = g.list[0];
+    const i = idx[g.k], p0 = g.list[0] || (i ? {uo: i.sf.uo, secfun: i.sf.secfun, clasificador: i.c.clasificador} : {uo:'', secfun:'', clasificador: g.k});
     if (!i || !i.c.enApm) {
-      alertas.push({tipo:'red', t:'Sin APM', html:`<b>${esc(p0.uo)} · SF ${p0.secfun} · ${esc(p0.clasificador)}</b><br>${g.list.length} previsión(es) por S/ ${S(g.list.reduce((s,p)=>s+D.anios.reduce((t,a)=>t+n(p['m'+a]),0),0))} (${D.anios[0]}–${D.anios[D.anios.length-1]}) sin techo APM en esta cadena.`});
+      const tot = g.list.reduce((s,p)=>s+D.anios.reduce((t,a)=>t+n(p['m'+a]),0),0), cub = g.list.reduce((s,p) => s + D.aniosApm.reduce((t,a) => t + cargoPropio(p._id, a), 0), 0);
+      if (tot - cub > 0.5) alertas.push({tipo:'red', t:'Sin APM', html:`<b>${esc(p0.uo)} · SF ${p0.secfun} · ${esc(p0.clasificador)}</b><br>${g.list.length} previsión(es) por S/ ${S(tot)} (${D.anios[0]}–${D.anios[D.anios.length-1]}) sin techo APM en esta cadena${cub > 0.5 ? ` (S/ ${S(cub)} cubiertos «con cargo a» otra cadena, por canjear)` : ''}.`});
       return;
     }
     D.aniosApm.forEach(a => { const apm = n(i.c['apm'+a]);
@@ -759,24 +799,27 @@ function renderDash(){
   D.previsiones.filter(p => p.estado === 'Activo' && p.sfOrigen).forEach(p => (cargoN[p.numPrev] = cargoN[p.numPrev] || []).push(p));
   Object.entries(cargoN).forEach(([num, l]) => { const o = sfDe(l[0].sfOrigen) || {};
     alertas.push({tipo:'warn', t:'Con cargo a otra SEC FUN', html:`<b>${esc(num)}</b> · área usuaria SF ${esc(l[0].sfOrigen)} (${esc(o.uo || '')})<br>Con cargo a ${l.map(p => 'SF ' + p.secfun + ' · ' + esc(p.uo) + ' · ' + esc(p.clasificador) + ' (S/ ' + S(n(p[m])) + ' en ' + anioSel + ')').join('; ')}. Registrada por ${esc(elaboradoPor(l[0]))}.`}); });
+  if (cgVis.length){ const dc = diasCanje(), tot = cgVis.reduce((s,c) => s + n(c.monto), 0);
+    alertas.push({tipo: dc < 0 ? 'red' : 'warn', t: dc < 0 ? 'Canje vencido' : 'Con cargo a · por canjear', html:`<b>${cgVis.length} «con cargo a» por S/ ${S(tot)}</b> (APM ${cgVis[0].anio}) · canje de previsiones ${dc < 0 ? 'vencido el' : 'hasta el'} ${fDMY(fechaCanje())}${dc >= 0 ? ' (faltan ' + dc + ' día' + (dc === 1 ? '' : 's') + ')' : ''}<br>${cgVis.slice(0, 4).map(c => esc(c.numPrev) + ': SF ' + c.sfOrigen + ' · ' + esc(c.clasifOrigen) + ' → SF ' + c.sfCargo + ' · ' + esc(c.clasifCargo) + ' (S/ ' + S(c.monto) + ')').join('; ')}${cgVis.length > 4 ? '; …' : ''}. Ver «Con cargo a · control del canje».`}); }
   const pend = act.filter(p => pendOA(p)).length;
 
   $('#kpis').innerHTML = [
     ['APM ' + anioSel + ' (en alcance)', 'S/ ' + M(tApm), 'Fuente: ' + (D.apmHoja || 'APM') + ' · cadenas visibles'],
     ['Previsiones ' + anioSel + ' activas', 'S/ ' + M(tPrev), act.filter(p=>n(p[m])>0).length + ' de ' + act.length + ' activas tienen monto en ' + anioSel],
-    ['APM comprometida con previsiones', (tApm ? S(100*tPrev/tApm,1) : '0') + ' %', 'Saldo APM: S/ ' + M(tApm - tPrev)],
+    ['APM comprometida con previsiones', (tApm ? S(100*(tPrev+tCg)/tApm,1) : '0') + ' %', 'Saldo APM: S/ ' + M(tApm - tPrev - tCg) + (tCg ? ' · incl. «con cargo a»' : '')],
     ['Pendientes de Abastecimiento', pend, 'Faltan datos R–Y (UA)'],
     ['Alertas de control', alertas.length, 'Sin APM, exceso, sin montos, contrato duplicado o con cargo a otra SEC FUN'],
   ].map(k => `<div class="kpi"><div class="l">${k[0]}</div><div class="v num">${k[1]}</div><div class="s">${k[2]}</div></div>`).join('');
 
   $('#segAnio').innerHTML = D.aniosApm.map(a => `<button class="${a===anioSel?'on':''}" data-a="${a}">${a}</button>`).join('');
   $('#tblUo').innerHTML = `<thead><tr><th>Unidad orgánica</th><th class="r" title="Previsiones activas de la UO">Activas</th><th class="r">APM ${anioSel}</th><th class="r">Previsto ${anioSel}</th><th class="r">Saldo</th><th style="width:140px">% uso</th></tr></thead><tbody>` +
-    rows.map(u => { const p = pct(u.prev,u.apm), cls = p>1?'over':p>.8?'warn':'';
+    rows.map(u => { const p = pct(u.prev+u.cargo,u.apm), cls = p>1?'over':p>.8?'warn':'', sal = u.apm-u.prev-u.cargo;
       return `<tr class="click" data-uo="${esc(u.uo)}"><td><b>${esc(u.uo)}</b></td><td class="r num" title="${u.sin ? u.sin + ' sin monto en ' + anioSel : ''}">${u.n}${u.sin ? `<sup style="color:var(--amber)">*</sup>` : ''}</td><td class="r num">${S(u.apm)}</td><td class="r num">${S(u.prev)}</td>
-      <td class="r num" style="color:${u.apm-u.prev<0?'var(--red)':'inherit'}">${S(u.apm-u.prev)}</td>
+      <td class="r num" style="color:${sal<0?'var(--red)':'inherit'}" title="${u.cargo ? (u.cargo > 0 ? 'Incluye S/ ' + S(u.cargo) + ' prestados «con cargo a» (por canjear)' : 'Incluye S/ ' + S(-u.cargo) + ' cubiertos «con cargo a» otra UO (por canjear)') : ''}">${S(sal)}${u.cargo ? '<sup style="color:var(--amber)">†</sup>' : ''}</td>
       <td><div class="bar"><i class="${cls}" style="width:${Math.min(100,(isFinite(p)?p:1)*100)}%"></i></div><span class="num" style="font-size:11px;color:var(--muted)">${isFinite(p)?S(p*100,1)+' %':'sin APM'}</span></td></tr>`; }).join('') +
     `</tbody><tfoot><tr><th class="lbl">Total (${rows.length} UO)</th><th class="r num">${tN}</th><th class="r num">${S(tApm)}</th><th class="r num">${S(tPrev)}</th>
-      <th class="r num" style="color:${tApm-tPrev<0?'var(--red)':'inherit'}">${S(tApm-tPrev)}</th><th class="num">${tApm?S(100*tPrev/tApm,1)+' %':'—'}</th></tr></tfoot>`;
+      <th class="r num" style="color:${tApm-tPrev-tCg<0?'var(--red)':'inherit'}">${S(tApm-tPrev-tCg)}</th><th class="num">${tApm?S(100*(tPrev+tCg)/tApm,1)+' %':'—'}</th></tr></tfoot>`;
+  renderCargosCard();
   renderGenericas(act, m, catDash);
   renderCalendario();
   renderBanner();
@@ -798,6 +841,133 @@ function renderDash(){
     Object.entries(ps).sort((a,b)=>b[1].monto-a[1].monto).map(([k,v]) => `<tr><td>${esc(k)}</td><td class="r num">${v.n}</td><td class="r num">${M(v.monto)}</td><td class="r">${v.pend?`<span class="tag t-oa">${v.pend}</span>`:'—'}</td></tr>`).join('') + '</tbody></table>';
 }
 
+/* ===================== v5.0 · «Con cargo a» · interfaz ===================== */
+function tagCargo(p){
+  const l = cargosDePrev(p._id).filter(c => c.estado === CARGO_PEND); if (!l.length) return '';
+  return `<div><span class="tag t-warn wrap" title="${esc(l.map(c => 'Con cargo a SF ' + c.sfCargo + ' · ' + c.clasifCargo + ' (' + c.uoCargo + '): S/ ' + S(c.monto,2)).join(' · '))} · canje hasta ${fDMY(fechaCanje())}">Con cargo a SF ${l.map(c => c.sfCargo).join(', ')} · por canjear</span></div>`;
+}
+function cgCubre(){ return edit && D.aniosApm.every(a => !(n(edit['m'+a]) > 0) || cgEdit(a) >= n(edit['m'+a]) - 0.5) && D.aniosApm.some(a => cgEdit(a) > 0); }
+function cgEdit(a){            // cubierto «con cargo a» para la previsión que se edita (registrado o por registrar al guardar)
+  let t = edit && edit._id ? cargoPropio(edit._id, a) : 0;
+  if (edit && !edit._id && edit._cg && edit._cg.on && edit._cg.key && a === D.aniosApm[0]) t += n(parseMoney(String(edit._cg.monto || '')));
+  return t;
+}
+function cajaCargo(cad){
+  if (!cad || !edit || n(D.af) !== n(D.afActual)) return '';
+  const a0 = D.aniosApm[0], lst = cargosDePrev(edit._id), puede = !soloLectura() && !D.soloLectura && !['ABASTECIMIENTO','REVISION'].includes(ROL()) && edit.estado !== 'Inactivo';
+  const esta = n(edit['m'+a0]), saldoProp = cad.enApm ? n(cad['apm'+a0]) - usadoKey(cad.key, a0) : 0, prop = cgEdit(a0);
+  const falta = Math.max(0, Math.round((esta - Math.max(0, saldoProp) - prop) * 100) / 100);
+  const cg = edit._cg = edit._cg || {on: false, sf: '', key: '', monto: '', motivo: ''};
+  const abierto = cg.on || (lst.length > 0);
+  const necesita = !cad.enApm || falta > 0.5;
+  if (!abierto && !necesita && !puede) return '';
+  const filas = lst.map(c => { const ed = puede && (edit._edit !== false || ROL() === 'ADMIN');
+    const acc = !ed ? '' : c.estado === CARGO_PEND
+      ? `<button class="btn" type="button" data-cgacc="canje" data-id="${esc(c.id)}" style="padding:3px 8px;font-size:12px">Marcar canjeado</button> <button class="btn" type="button" data-cgacc="anular" data-id="${esc(c.id)}" style="padding:3px 8px;font-size:12px;color:var(--red)">Anular</button>`
+      : `<button class="btn" type="button" data-cgacc="reabrir" data-id="${esc(c.id)}" style="padding:3px 8px;font-size:12px">Reabrir</button>`;
+    const det = c.estado === 'CANJEADO' ? `Canjeado el ${fDMY(c.fechaCanje)}${c.docCanje ? ' · ' + esc(c.docCanje) : ''}` : c.estado === 'ANULADO' ? 'Anulado' + (c.obs ? ': ' + esc(c.obs) : '') : 'Canje hasta ' + fDMY(fechaCanje());
+    const form = cg.acc && cg.acc.id === c.id ? (cg.acc.t === 'canje'
+      ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input type="date" id="cgFecha" value="${esc(cg.acc.fecha || D.hoy)}" style="width:auto"><input id="cgDoc" placeholder="Documento / N° CCP ${a0} del canje" value="${esc(cg.acc.doc || '')}" style="flex:1;min-width:180px"><button class="btn pri" type="button" data-cgok="canje" data-id="${esc(c.id)}">Confirmar canje</button><button class="btn" type="button" data-cgacc="cancelar">Cancelar</button></div>`
+      : `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="cgObs" placeholder="Motivo de la anulación" value="${esc(cg.acc.obs || '')}" style="flex:1;min-width:220px"><button class="btn" type="button" data-cgok="anular" data-id="${esc(c.id)}" style="color:var(--red)">Confirmar anulación</button><button class="btn" type="button" data-cgacc="cancelar">Cancelar</button></div>`) : '';
+    return `<div style="border-top:1px solid var(--line);padding:8px 0"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="mono" style="font-size:12px">SF ${c.sfCargo} · ${esc(c.clasifCargo)}</span><span style="font-size:12px;color:var(--ink2)">${esc(c.uoCargo)}</span>
+      <b class="num">S/ ${S(c.monto,2)}</b><span class="tag ${EST_CARGO[c.estado] || 't-gray'}">${esc(c.estado)}</span><span class="sp" style="flex:1"></span>${acc}</div>
+      <div class="hint" style="font-size:11.5px;color:var(--muted)">${det} · registrado por ${esc(c.registradoPor)} el ${fDMY(String(c.registradoEn).slice(0,10))}${c.motivo ? ' · ' + esc(c.motivo) : ''}</div>${form}</div>`; }).join('');
+  // selector de la cadena que presta: todas las metas con APM del año del canje
+  const sfs = D.catalogo.filter(s => s.clasifs.some(c => c.enApm && n(c['apm'+a0]) > 0 && c.key !== cad.key)).slice().sort((a,b) => n(a.secfun) - n(b.secfun));
+  const sfSel = sfDe(cg.sf);
+  const clas = sfSel ? sfSel.clasifs.filter(c => c.enApm && n(c['apm'+a0]) > 0 && c.key !== cad.key).sort((a,b) => a.clasificador.localeCompare(b.clasificador)) : [];
+  const nuevo = puede && (cg.on || !lst.length) ? `<div style="display:grid;grid-template-columns:2fr 2fr 1fr;gap:8px;margin-top:8px">
+      <select id="cgSf"><option value="">— Con cargo a la SEC FUN —</option>${sfs.map(s => `<option value="${s.secfun}" ${n(s.secfun) === n(cg.sf) ? 'selected' : ''}>${s.secfun} · ${esc(s.uo)} · ${esc(String(s.finalidad||'').replace(/^\d+\./,''))}</option>`).join('')}</select>
+      <select id="cgKey" ${sfSel ? '' : 'disabled'}><option value="">${sfSel ? '— Clasificador con APM ' + a0 + ' —' : 'Elija la SEC FUN'}</option>${clas.map(c => `<option value="${esc(c.key)}" ${c.key === cg.key ? 'selected' : ''}>${esc(c.clasifDet)} · Rb ${c.rubro} · saldo S/ ${S(saldoCadena(c.key, a0) - (!edit._id && c.key === cg.key ? n(parseMoney(String(cg.monto||''))) : 0))}</option>`).join('')}</select>
+      <input id="cgMonto" placeholder="Monto S/" value="${esc(cg.monto)}" inputmode="decimal">
+      <input id="cgMotivo" placeholder="Motivo / sustento (opcional)" value="${esc(cg.motivo)}" style="grid-column:1/3">
+      ${edit._id ? `<button class="btn pri" type="button" id="cgGuardar">Registrar «con cargo a»</button>` : `<span class="hint" style="align-self:center;font-size:11.5px">Se registra al guardar la previsión.</span>`}</div>` : '';
+  const chk = puede && !lst.length ? `<label class="actz-chk"><input type="checkbox" id="chkCg" ${cg.on ? 'checked' : ''}> <b>Con cargo a</b> otra SEC FUN y clasificador con APM ${a0} (préstamo por canjear)</label>`
+            : `<label class="actz-chk" style="cursor:default"><b>Con cargo a</b> · préstamo de APM ${a0} por canjear</label>`;
+  const ayuda = necesita && !lst.length && !cg.on ? `<span class="hint">${!cad.enApm ? 'Esta cadena no tiene APM.' : 'La previsión ' + a0 + ' supera el saldo APM de esta cadena en S/ ' + S(falta,2) + '.'} Puede respaldarla «con cargo a» la APM de otra cadena; se canjea en el próximo ejercicio (hasta ${fDMY(fechaCanje())}).</span>`
+            : `<span class="hint">La previsión se emite en esta cadena (SF ${esc(edit.secfun)} · ${esc(cad.clasificador)}); el «con cargo a» es un control: no cambia la previsión, el Anexo N° 03 ni el Formato 05. Mientras esté por canjear, el monto se descuenta del saldo APM de la cadena que presta.</span>`;
+  const mas = puede && lst.length && !cg.on ? `<a href="#" id="lnkCgMas" style="font-size:12px">+ Otro «con cargo a» para esta previsión</a>` : '';
+  return `<div class="f w12 cargo-box${abierto || necesita ? ' on' : ''}" id="cajaCargo">${chk}${ayuda}${filas}${(cg.on || (!lst.length && puede && cg.on)) ? nuevo : ''}${mas}</div>`;
+}
+function cgLeer(){ if (!edit || !edit._cg) return; const g = id => document.getElementById(id);
+  if (g('cgMonto')) edit._cg.monto = g('cgMonto').value; if (g('cgMotivo')) edit._cg.motivo = g('cgMotivo').value;
+  if (edit._cg.acc){ if (g('cgFecha')) edit._cg.acc.fecha = g('cgFecha').value; if (g('cgDoc')) edit._cg.acc.doc = g('cgDoc').value; if (g('cgObs')) edit._cg.acc.obs = g('cgObs').value; } }
+function cgSugerido(){ const cad = curCad(), a0 = D.aniosApm[0]; if (!cad) return '';
+  const esta = n(edit['m'+a0]), sal = cad.enApm ? Math.max(0, n(cad['apm'+a0]) - usadoKey(cad.key, a0)) : 0, ya = edit._id ? cargoPropio(edit._id, a0) : 0;
+  const f = Math.round((esta - sal - ya) * 100) / 100; return f > 0 ? fmtMoney('m'+a0, f) : ''; }
+document.getElementById('formMain').addEventListener('change', e => {
+  if (e.target.id === 'chkCg'){ collect(); edit._cg.on = e.target.checked; if (e.target.checked && !edit._cg.monto) edit._cg.monto = cgSugerido(); renderForm(); return; }
+  if (e.target.id === 'cgSf'){ collect(); cgLeer(); edit._cg.sf = e.target.value; edit._cg.key = ''; renderForm(); if ($('#cgKey')) $('#cgKey').focus(); return; }
+  if (e.target.id === 'cgKey'){ collect(); cgLeer(); edit._cg.key = e.target.value; renderForm(); renderSide(); return; }
+});
+document.getElementById('formMain').addEventListener('input', e => { if (['cgMonto','cgMotivo','cgFecha','cgDoc','cgObs'].includes(e.target.id)){ cgLeer(); if (e.target.id === 'cgMonto') renderSide(); } });
+document.getElementById('formMain').addEventListener('click', e => {
+  if (e.target.id === 'lnkCgMas'){ e.preventDefault(); collect(); edit._cg.on = true; edit._cg.monto = cgSugerido(); renderForm(); return; }
+  const b = e.target.closest('[data-cgacc]');
+  if (b){ collect(); cgLeer(); const t = b.dataset.cgacc;
+    if (t === 'cancelar') edit._cg.acc = null;
+    else if (t === 'reabrir') return cgCerrar(b.dataset.id, CARGO_PEND, {});
+    else edit._cg.acc = {t, id: b.dataset.id};
+    renderForm(); return; }
+  const k = e.target.closest('[data-cgok]');
+  if (k){ cgLeer(); const a = edit._cg.acc || {};
+    if (k.dataset.cgok === 'canje'){ if (!a.fecha) return toast('Indique la fecha del canje.'); return cgCerrar(k.dataset.id, 'CANJEADO', {fecha: a.fecha, doc: a.doc || ''}); }
+    if (!String(a.obs || '').trim()) return toast('Indique el motivo de la anulación.');
+    return cgCerrar(k.dataset.id, 'ANULADO', {obs: a.obs}); }
+  if (e.target.id === 'cgGuardar') return cgRegistrar(false);
+});
+function cgRegistrar(confirmar){
+  collect(); cgLeer(); const g = edit._cg;
+  if (!g.sf || !g.key) return toast('Elija la SEC FUN y el clasificador «con cargo a».');
+  const monto = parseMoney(String(g.monto || '')); if (!(n(monto) > 0)) return toast('Indique el monto con cargo (S/).');
+  const btn = $('#cgGuardar'); if (btn) btn.disabled = true;
+  api('guardarCargo', {prevId: edit._id, sfCargo: g.sf, keyCargo: g.key, monto, motivo: g.motivo || '', _confirmar: !!confirmar}).then(r => {
+    if (r.ok){ const id = edit._id; D = r.data; renderAll(); edit._cg = {on:false, sf:'', key:'', monto:'', motivo:''};
+      const p = D.previsiones.find(x => String(x._id) === String(id)); if (p) Object.assign(edit, {estado: p.estado});
+      renderForm(); renderSide(); return toast('«Con cargo a» registrado: por canjear hasta el ' + fDMY(fechaCanje()) + '.'); }
+    if (btn) btn.disabled = false;
+    if (r.confirmar){ if (confirm(r.avisos.join('\n') + '\n\n¿Registrar de todas formas?')) return cgRegistrar(true); return; }
+    toast((r.errores || []).join(' '));
+  }).catch(e => { if (btn) btn.disabled = false; toast(e.message || String(e)); });
+}
+function cgCerrar(id, estado, d){
+  api('cerrarCargo', id, estado, d).then(r => { D = r; renderAll(); if (edit){ edit._cg = {on:false, sf:'', key:'', monto:'', motivo:''}; renderForm(); renderSide(); }
+    toast(estado === 'CANJEADO' ? '«Con cargo a» marcado como canjeado.' : estado === 'ANULADO' ? '«Con cargo a» anulado.' : '«Con cargo a» reabierto: vuelve a estar por canjear.'); })
+    .catch(e => toast(e.message || String(e)));
+}
+let cargoVista = 'pend';
+function cargosVisibles(){ return cargosTodos().filter(c => cargoVista === 'todos' || c.estado === CARGO_PEND)
+  .sort((a,b) => (a.estado === CARGO_PEND ? 0 : 1) - (b.estado === CARGO_PEND ? 0 : 1) || String(b.registradoEn).localeCompare(String(a.registradoEn))); }
+function renderCargosCard(){
+  const card = $('#cardCargo'); if (!card) return;
+  const todos = cargosTodos(); card.style.display = todos.length ? '' : 'none'; if (!todos.length) return;
+  document.querySelectorAll('#cargoSeg button').forEach(b => b.classList.toggle('on', b.dataset.ce === cargoVista));
+  const pend = todos.filter(c => c.estado === CARGO_PEND), dc = diasCanje();
+  $('#cargoRes').innerHTML = pend.length ? `${pend.length} por canjear · S/ ${S(pend.reduce((s,c) => s + n(c.monto), 0))} · canje ${dc < 0 ? '<b style="color:var(--red)">vencido</b> el' : 'hasta el'} ${fDMY(fechaCanje())}${dc >= 0 ? ' (' + dc + ' día' + (dc === 1 ? '' : 's') + ')' : ''}` : 'Todos canjeados o anulados';
+  const L = cargosVisibles();
+  const uoDe = sf => (sfDe(sf) || {}).uo || '';
+  $('#cargoTbl').innerHTML = L.length ? `<table><thead><tr><th>N° previsión</th><th>Cadena de la previsión</th><th>Con cargo a</th><th class="r">Monto (APM)</th><th>Estado</th><th>Registro</th><th>Canje / cierre</th></tr></thead><tbody>` +
+    L.map(c => `<tr class="click" data-cgprev="${esc(c.prevId)}"><td class="mono">${esc(c.numPrev)}</td>
+      <td><span class="mono" style="font-size:12px">SF ${c.sfOrigen} · ${esc(c.clasifOrigen)}</span><div class="sub" style="font-size:11px;color:var(--muted)">${esc(uoDe(c.sfOrigen))}</div></td>
+      <td><span class="mono" style="font-size:12px">SF ${c.sfCargo} · ${esc(c.clasifCargo)}</span><div class="sub" style="font-size:11px;color:var(--muted)">${esc(c.uoCargo)}</div></td>
+      <td class="r num">${S(c.monto,2)}<div class="sub" style="font-size:11px;color:var(--muted)">${c.anio}</div></td>
+      <td><span class="tag ${EST_CARGO[c.estado] || 't-gray'}">${esc(c.estado)}</span></td>
+      <td style="font-size:12px">${esc(c.registradoPor)}<div class="sub" style="font-size:11px;color:var(--muted)">${fDMY(String(c.registradoEn).slice(0,10))}${c.motivo ? ' · ' + esc(c.motivo) : ''}</div></td>
+      <td style="font-size:12px">${c.estado === 'CANJEADO' ? fDMY(c.fechaCanje) + (c.docCanje ? '<div class="sub" style="font-size:11px;color:var(--muted)">' + esc(c.docCanje) + '</div>' : '') : c.estado === 'ANULADO' ? esc(c.obs || 'Anulado') : '—'}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No hay «con cargo a» por canjear.</div>';
+}
+document.addEventListener('click', e => {
+  const s = e.target.closest('#cargoSeg [data-ce]'); if (s){ cargoVista = s.dataset.ce; renderCargosCard(); return; }
+  const r = e.target.closest('[data-cgprev]'); if (r){ const p = D.previsiones.find(x => String(x._id) === String(r.dataset.cgprev)); if (p) openForm(p._id); else toast('La previsión ya no existe (fue eliminada).'); return; }
+  if (e.target.id === 'cargoXls'){
+    const H = ['N° previsión','SEC FUN previsión','Clasificador previsión','UO previsión','SEC FUN con cargo','Clasificador con cargo','UO con cargo','Año APM','Monto con cargo','Estado','Motivo / sustento','Registrado por','Registrado en','Fecha de canje','Documento de canje','Cerrado por','Observación'];
+    const F = cargosTodos().map(c => [c.numPrev, c.sfOrigen, c.clasifOrigen, (sfDe(c.sfOrigen)||{}).uo || '', c.sfCargo, c.clasifCargo, c.uoCargo, c.anio, n(c.monto), c.estado, c.motivo, c.registradoPor, c.registradoEn, c.fechaCanje, c.docCanje, c.cerradoPor, c.obs]);
+    const ws = XLSX.utils.aoa_to_sheet([H].concat(F)); ws['!cols'] = H.map((h,i) => ({wch: [16,9,15,14,9,15,14,8,14,13,40,24,17,12,24,24,40][i]}));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Con cargo a'); XLSX.writeFile(wb, 'Con_cargo_a_canje_AF' + D.af + '_' + D.hoy + '.xlsx');
+  }
+});
+
 /* ============================ LISTADO ============================ */
 function renderList(){
   const uos = [...new Set(D.previsiones.map(p => p.uo))].sort();
@@ -806,7 +976,7 @@ function renderList(){
   const t = $('#fTxt').value.toLowerCase(), fu = $('#fUo').value, fe = $('#fEstado').value, fo = $('#fOa').value;
   const list = D.previsiones.filter(p =>
     (!fu || p.uo === fu) && (!fe || p.estado === fe) &&
-    (!fo || (fo==='pend' ? pendOA(p) : fo==='ok' ? !pendOA(p) : fo==='ccp' ? obsCcp(p).length > 0 : fo==='cargo' ? !!p.sfOrigen : incompletaMEF(p))) &&
+    (!fo || (fo==='pend' ? pendOA(p) : fo==='ok' ? !pendOA(p) : fo==='ccp' ? obsCcp(p).length > 0 : fo==='cargo' ? !!p.sfOrigen : fo==='prest' ? cargosDePrev(p._id).some(c => c.estado === CARGO_PEND) : incompletaMEF(p))) &&
     (!t || [p.descripcion,p.numPrev,p.numCCP,p.expSGD,p.clasificador,p.secfun,p.sectorista,elaboradoPor(p)].join(' ').toLowerCase().includes(t))
   ).sort((a,b) => String(b.numPrev).localeCompare(String(a.numPrev)) || n(a.n) - n(b.n));
   const repL = repetidos(D.previsiones);
@@ -823,7 +993,7 @@ function renderList(){
       <td>${esc(p.uo)}</td>
       <td><span class="mono">${p.secfun} · ${esc(p.clasificador)}</span>${multi ? `<div><span class="tag ${repL.has(p._id)?'t-red':'t-info'} wrap" title="Total del contrato (Σ ${c.length} cadenas activas): S/ ${S(totalContrato(p.numPrev),2)}">Cadena ${c.indexOf(p)+1}/${c.length} · Contrato S/ ${M(totalContrato(p.numPrev))}${repL.has(p._id)?' · repetido':''}</span></div>`
         : n(p.montoContrato) > 0 ? `<div><span class="tag t-info wrap" title="Monto total del contrato: S/ ${S(p.montoContrato,2)}">Contrato S/ ${M(p.montoContrato)}</span></div>`
-        : p.estado === 'Activo' ? '<div><span class="tag t-warn wrap" title="Falta registrar el monto total del contrato">Sin monto de contrato</span></div>' : ''}</td>
+        : p.estado === 'Activo' ? '<div><span class="tag t-warn wrap" title="Falta registrar el monto total del contrato">Sin monto de contrato</span></div>' : ''}${tagCargo(p)}</td>
       <td><div class="clamp" title="${esc(p.descripcion||'')}">${esc(p.descripcion||'')}</div></td>
       <td>${esc(elaboradoPor(p))}<div class="sub">Resp.: ${esc(p.sectorista||'—')}</div></td>
       ${D.anios.slice(0,3).map(a => `<td class="r num">${n(p['m'+a])?S(p['m'+a]):'—'}</td>`).join('')}<td class="r num">${resto?S(resto):'—'}</td>
@@ -1005,6 +1175,7 @@ function renderForm(msg){
     ${ro('Cod. rubro', cad ? '<span class="mono">'+String(cad.rubro).padStart(2,'0')+'</span>' : '', 'w2')}
     ${ro('Clasificador', cad ? `<span class="mono">${esc(cad.clasificador)}</span>` : '', 'w2')}
     ${ro('PIM '+D.af+' (referencial)', cad ? '<span class="num">S/ '+S(cad.pim,2)+'</span>' : '', 'w2')}
+    ${cajaCargo(cad)}
   </div></div>
 
   <div class="sec"><h4>3 · Emisión de la previsión <span style="font-weight:400">(columnas P–Q)</span></h4><div class="fg">
@@ -1097,7 +1268,7 @@ document.getElementById('formMain').addEventListener('click', e => {
 function usadoKey(key, anio){
   // Usado por OTRAS previsiones activas en la cadena (excluye la que se edita)
   return D.previsiones.filter(p => p.estado==='Activo' && keyOf(p)===key && String(p._id) !== String(edit._id))
-    .reduce((s,p) => s + n(p['m'+anio]), 0);
+    .reduce((s,p) => s + n(p['m'+anio]), 0) + cargoMov(key, anio, edit._id);      // v5.0: + prestado / − cubierto (otras)
 }
 
 function renderSide(){
@@ -1113,14 +1284,16 @@ function renderSide(){
                : edit.anioInicio && edit.anioFin && n(edit.anioFin) < n(edit.anioInicio) ? 'El año fin es menor que el año inicio.' : '';
   let apmHtml;
   if (!cad) apmHtml = '<div class="empty">Elija SEC FUN y clasificador para ver el saldo de la APM.</div>';
-  else apmHtml = (!cad.enApm ? '<div class="apm-row"><span class="tag t-red">Cadena sin APM ' + D.aniosApm[0] + '–' + D.aniosApm[2] + '</span><div class="hint" style="font-size:12px;color:var(--ink2);margin-top:6px">Requiere sustento y conformidad de OPP antes de emitir la previsión.</div></div>' : '') +
+  else apmHtml = (!cad.enApm ? (cgCubre() ? '<div class="apm-row"><span class="tag t-warn">Cadena sin APM · cubierta «con cargo a» (por canjear)</span></div>'
+      : '<div class="apm-row"><span class="tag t-red">Cadena sin APM ' + D.aniosApm[0] + '–' + D.aniosApm[2] + '</span><div class="hint" style="font-size:12px;color:var(--ink2);margin-top:6px">Requiere sustento y conformidad de OPP antes de emitir la previsión. Puede registrarla «con cargo a» otra cadena con APM (sección 2).</div></div>') : '') +
     D.aniosApm.map(a => {
-      const apm = n(cad['apm'+a]), otros = usadoKey(cad.key, a), esta = n(edit['m'+a]), saldo = apm - otros - esta;
-      const p = pct(otros+esta, apm), cls = p>1?'over':p>.8?'warn':'';
+      const apm = n(cad['apm'+a]), otros = usadoKey(cad.key, a), esta = n(edit['m'+a]), cg = cgEdit(a), saldo = apm - otros - esta + cg;
+      const usoN = otros + esta - cg, p = apm > 0 ? usoN / apm : (usoN > 0.5 ? Infinity : 0), cls = p>1?'over':p>.8?'warn':'';
       return `<div class="apm-row"><div class="y"><span>${a}</span>${esta>0 && saldo<0 ? '<span class="tag t-red">Excede</span>' : esta>0 ? '<span class="tag t-ok">Dentro de APM</span>' : ''}</div>
         <div class="kv"><span>APM de la cadena</span><b class="num">${S(apm,2)}</b></div>
         <div class="kv"><span>Otras previsiones activas</span><b class="num">${S(otros,2)}</b></div>
         <div class="kv"><span>Esta previsión</span><b class="num">${S(esta,2)}</b></div>
+        ${cg ? `<div class="kv"><span>(+) Con cargo a otra cadena (por canjear)</span><b class="num">${S(cg,2)}</b></div>` : ''}
         <div class="kv" style="border-top:1px dashed var(--line);margin-top:4px;padding-top:4px"><span>Saldo APM</span><b class="num" style="color:${saldo<0?'var(--red)':'var(--green)'}">${S(saldo,2)}</b></div>
         <div class="bar" style="margin-top:6px"><i class="${cls}" style="width:${Math.min(100,(isFinite(p)?p:1)*100)}%"></i></div></div>`;
     }).join('');
@@ -1179,6 +1352,8 @@ function panelAddClas(sf){
 function save(confirmar){
   collect();
   const payload = Object.assign({}, edit, {_confirmar: !!confirmar});
+  delete payload._cg;
+  if (!edit._id && edit._cg && edit._cg.on && edit._cg.key) payload._cargo = {sfCargo: edit._cg.sf, keyCargo: edit._cg.key, monto: parseMoney(String(edit._cg.monto || '')), motivo: edit._cg.motivo || ''};   // v5.0
   $('#btnGuardar').disabled = true;
   document.querySelectorAll('#btnForzar').forEach(b => b.disabled = true);   // evita doble registro
   api('savePrevision', payload).then(r => {
@@ -1187,7 +1362,7 @@ function save(confirmar){
       const am = r.anexoMod;
       if (am && am.accion === 'GENERADO') toast('Previsión ' + r.numPrev + ' guardada. Se generó el Anexo N° 03 de modificación ' + am.anexoNum + ' para firma (pestaña Formatos).');
       else if (am && am.accion === 'ANULADO') toast('Previsión ' + r.numPrev + ' guardada. Se anuló el Anexo de modificación ' + am.anexoNum + ': ya coincide con lo firmado.');
-      else toast('Previsión ' + r.numPrev + ' guardada.');
+      else toast('Previsión ' + r.numPrev + ' guardada.' + (r.cargo === 'ok' ? ' «Con cargo a» registrado (por canjear).' : r.cargo ? ' No se registró el «con cargo a»: ' + r.cargo : ''));
       return; }
     if (r.errores) renderForm(`<div class="msg err"><b>Complete o corrija:</b><ul>${r.errores.map(e=>`<li>${esc(e)}</li>`).join('')}</ul></div>`);
     else if (r.confirmar){
@@ -1909,7 +2084,7 @@ function abrirFormato(tipo, ref, msg){
         <b>${s.estado === 'REMITIDA' || s.estado === 'APROBADA' ? (pc.includes(sf) ? '<span class="tag t-warn">Pendiente</span>' : '<span class="tag t-ok">Conforme</span>') : '—'}</b></div>`; }).join('');
     const apm = s.detalle.map(l => { const k = (sfDe(l.secfun)||{clasifs:[]}).clasifs.find(c => c.key === l.cadenaKey);
       if (!k || !k.enApm) return lTot(l) > 0 ? `<li>SF ${l.secfun} · ${esc(l.clasificador)}: ${l.nuevo ? 'clasificador agregado por la UA, ' : ''}cadena sin APM ${D.aniosApm[0]}–${D.aniosApm[2]}</li>` : '';
-      return D.aniosApm.filter(a => n(l['m'+a]) > 0).map(a => { const usado = D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === l.cadenaKey).reduce((t,p) => t + n(p['m'+a]), 0);
+      return D.aniosApm.filter(a => n(l['m'+a]) > 0).map(a => { const usado = D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === l.cadenaKey).reduce((t,p) => t + n(p['m'+a]), 0) + cargoMov(l.cadenaKey, a);
         const saldo = n(k && k['apm'+a]) - usado; return n(l['m'+a]) > saldo + 0.5 ? `<li>SF ${l.secfun} · ${esc(l.clasificador)} · ${a}: S/ ${S(l['m'+a],2)} supera el saldo APM (S/ ${S(saldo,2)})</li>` : ''; }).join(''); }).join('');
     const hist = (s.revisiones||[]).slice().reverse().map(r => `<div class="hist"><b>${esc(r.accion)}</b> · ${esc(r.nombre)} <span>${fDMY(String(r.fecha).slice(0,10))} ${String(r.fecha).slice(11,16)}</span>${r.secfuns ? `<br><small>SF ${r.secfuns.join(', ')}</small>` : ''}${r.comentario ? `<div class="obs">${esc(r.comentario)}</div>` : ''}</div>`).join('') || '<div class="empty" style="padding:10px">Sin movimientos.</div>';
     const acc = [];
@@ -2075,7 +2250,7 @@ function solTotales(){
     if (a) a.textContent = S(lTot(l),2); if (b) b.textContent = S(lCont(l),2);
     const k = (sfDe(l.secfun)||{clasifs:[]}).clasifs.find(x => x.key === l.cadenaKey);
     if (c) c.textContent = !k ? '' : !k.enApm && lTot(l) > 0 ? 'Cadena sin APM ' + D.aniosApm[0] + '–' + D.aniosApm[2] : D.aniosApm.filter(y => n(l['m'+y]) > 0).map(y => {
-      const usado = D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === k.key).reduce((t,p) => t + n(p['m'+y]), 0), sal = n(k['apm'+y]) - usado;
+      const usado = D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === k.key).reduce((t,p) => t + n(p['m'+y]), 0) + cargoMov(k.key, y), sal = n(k['apm'+y]) - usado;
       return n(l['m'+y]) > sal + 0.5 ? `${y}: supera el saldo APM (S/ ${S(sal)})` : ''; }).filter(Boolean).join(' · '); });
   const t = solEdit.detalle.reduce((x,l) => x + lCont(l), 0);
   if ($('#solTot')) $('#solTot').innerHTML = `Valor estimado (Σ cadenas): <b class="num">S/ ${S(t,2)}</b>`;
@@ -2381,7 +2556,8 @@ document.addEventListener('click', e => {
 
 /* ===================== v2.8 · historial de versiones ===================== */
 const ACC_NOM = {CREAR:'Registró la previsión', EDITAR:'Modificó', ELIMINAR:'Eliminó una cadena', ANEXO_GENERADO:'Registró el Anexo N° 03', ANEXO_FIRMADO:'Registró la firma',
-  ANEXO_MODIF_GENERADO:'Se generó el Anexo de modificación', ANEXO_MODIF_ANULADO:'Se anuló el Anexo de modificación', PDF:'Descargó PDF'};
+  ANEXO_MODIF_GENERADO:'Se generó el Anexo de modificación', ANEXO_MODIF_ANULADO:'Se anuló el Anexo de modificación', PDF:'Descargó PDF',
+  CARGO_REGISTRO:'Registró «con cargo a»', CARGO_CANJEADO:'Marcó «con cargo a» canjeado', CARGO_ANULADO:'Anuló «con cargo a»', CARGO_REABIERTO:'Reabrió «con cargo a»'};
 function abrirHistorial(num){
   const deHG = $('#mRep').classList.contains('on') && $('#mRep').dataset.vista === 'histgen' && HG;   // v4.0: desde el historial general
   if (deHG) HG_F = {desde: HG.desde, hasta: HG.hasta, usr: $('#hgUsr').value, acc: $('#hgAcc').value, num: $('#hgNum').value};
@@ -2418,7 +2594,7 @@ document.addEventListener('click', e => {
 
 /* ===================== v4.0 · Historial general (todos los perfiles) ===================== */
 const HG_GRP = {REG:'Registros', MOD:'Modificaciones', ELI:'Eliminaciones', ANX:'Anexos N° 03', SOL:'Solicitudes UA', SIS:'Sistema / administración'};
-const hgGrupo = a => a === 'CREAR' || /^RENOVACION/.test(a) ? 'REG' : a === 'EDITAR' ? 'MOD' : /ELIMIN/.test(a) ? 'ELI' : /^ANEXO/.test(a) ? 'ANX' : /^SOLICITUD/.test(a) ? 'SOL' : 'SIS';
+const hgGrupo = a => a === 'CREAR' || /^RENOVACION/.test(a) ? 'REG' : a === 'EDITAR' || /^CARGO_(REGISTRO|CANJEADO|ANULADO|REABIERTO)$/.test(a) ? 'MOD' : /ELIMIN/.test(a) ? 'ELI' : /^ANEXO/.test(a) ? 'ANX' : /^SOLICITUD/.test(a) ? 'SOL' : 'SIS';
 const HG_NOM = Object.assign({}, ACC_NOM, {ANEXO_FECHA:'Cambió la fecha del Anexo N° 03', ANEXO_FIRMA_REVERTIDA:'Revirtió la firma del Anexo N° 03', SOLICITUD_GUARDAR:'Guardó solicitud UA', SOLICITUD_REMITIDA:'Remitió solicitud UA',
   SOLICITUD_APROBADA:'Aprobó solicitud UA', SOLICITUD_ANULADA:'Anuló solicitud UA', SOLICITUD_ELIMINADA:'Eliminó solicitud UA', ACTUALIZAR_SIAF:'Actualizó SIAF', ACTUALIZAR_CCP:'Actualizó CCP HOGI',
   ACTUALIZACION_PROGRAMADA:'Actualización programada', REMITIDO:'Marcó trimestre remitido', NORMALIZAR:'Normalizó datos', OPERADOR:'Cambió de operador', SUPLENCIA:'Registró suplencia',
@@ -3068,8 +3244,9 @@ function excesos(b){
   b.act.forEach(p => { const k = keyOf(p); (g[k] = g[k] || {k, list: []}).list.push(p); });
   Object.values(g).forEach(x => {
     const todas = D.previsiones.filter(p => p.estado === 'Activo' && keyOf(p) === x.k), i = idx[x.k], p0 = x.list[0];
-    if (!i || !i.c.enApm) { out.push({tipo: 'sin', p0, k: x.k, monto: sum(todas, prevTot), n: todas.length}); return; }
-    D.aniosApm.forEach(a => { const s = sum(todas, p => p['m' + a]), ap = n(i.c['apm' + a]);
+    if (!i || !i.c.enApm) { const m0 = sum(todas, prevTot) - todas.reduce((t,p) => t + D.aniosApm.reduce((u,a) => u + cargoPropio(p._id, a), 0), 0);
+      if (m0 > 0.5) out.push({tipo: 'sin', p0, k: x.k, monto: m0, n: todas.length}); return; }
+    D.aniosApm.forEach(a => { const s = sum(todas, p => p['m' + a]) + cargoMov(x.k, a), ap = n(i.c['apm' + a]);
       if (s > ap + 0.5) out.push({tipo: 'exc', p0, k: x.k, anio: a, prev: s, apm: ap, exc: s - ap, n: todas.length}); });
   });
   return out;
